@@ -52,20 +52,32 @@ namespace KSCVessels
             }
 
 
+            if (spaceCenterCam == null)
+            {
+                return;
+            }
+
             // only load vessels that are near
             if (Vector3.Distance(vessel.transform.position, spaceCenterCam.transform.position) < 8000)
             {
                 allObjects.Clear();
                 rootPart = LoadPart(protoVessel.protoPartSnapshots[rootIdx]);
-                
+
                 for (int i = 0; i < protoVessel.protoPartSnapshots.Count; i++)
                 {
                     if (i == rootIdx)
                     {
                         continue;
                     }
-                    LoadPart(protoVessel.protoPartSnapshots[i]);
-                }              
+                    try
+                    {
+                        LoadPart(protoVessel.protoPartSnapshots[i]);
+                    }
+                    catch (Exception e)
+                    {
+                        Log.UserWarning("Failed to load part " + protoVessel.protoPartSnapshots[i].partName + " on " + vessel.vesselName + ": " + e);
+                    }
+                }
             }
         }
 
@@ -80,13 +92,23 @@ namespace KSCVessels
 
         internal Part LoadPart(ProtoPartSnapshot protoPart)
         {
-            Part newPart = (Part)GameObject.Instantiate(protoPart.partPrefab, vessel.transform.position, vessel.transform.rotation);
+            Part newPart = null;
+            try
+            {
+                newPart = (Part)GameObject.Instantiate(protoPart.partPrefab, vessel.transform.position, vessel.transform.rotation);
+            }
+            catch (Exception e)
+            {
+                Log.UserWarning("Could not instantiate part " + protoPart.partName + " on " + vessel.vesselName + ": " + e);
+                return null;
+            }
 
             if (rootPart != null)
             {
                 newPart.transform.parent = rootPart.transform;
                 newPart.setParent(rootPart);
-            } else
+            }
+            else
             {
                 newPart.transform.parent = vessel.transform;
             }
@@ -97,42 +119,73 @@ namespace KSCVessels
 
             newPart.vessel = vessel;
 
-            int index = 0;
+            // register the part right away, so it is cleaned up even if a module below misbehaves
+            vessel.parts.Add(newPart);
+            allObjects.Add(newPart);
 
+            int index = 0;
             foreach (var module in protoPart.modules)
             {
-                //if (!blacklist.Contains(module.moduleName))
-                //{
-                    //Log.Normal("Loaded Module: " + (module.moduleName));
+                try
+                {
                     module.Load(newPart, ref index);
-                //}
+                }
+                catch (Exception e)
+                {
+                    Log.UserWarning("Module " + module.moduleName + " on " + protoPart.partName + " threw in Load: " + e.Message);
+                }
             }
 
             PartModule[] partModules = newPart.Modules.Cast<PartModule>().ToArray();
 
+            // Pass 1: start every module while the module list is still complete.
+            // Some modules (wheel submodules, switchers, ...) look up sibling modules by index,
+            // so nothing may be removed before all of them ran.
+            // A module that throws must not abort the rest of the part or of the vessel.
             foreach (var module in partModules)
             {
-
-                if (delayList.Contains(module.moduleName))
+                if (module == null || delayList.Contains(module.moduleName) || blackList.Contains(module.moduleName))
                 {
-                    StartCoroutine(CallbackUtil.DelayedCallback(10, DestroyDelayed, module));
+                    continue;
                 }
-                else
+                try
                 {
-                    if (!blackList.Contains(module.moduleName))
-                    {
-                        Log.Normal("Loaded Module: " + (module.moduleName));
-                        module.OnAwake();
-                        module.OnStart(PartModule.StartState.PreLaunch);
-                    }
-                    newPart.Modules.Remove(module);
-                    GameObject.DestroyImmediate(module);
+                    Log.Normal("Loaded Module: " + module.moduleName);
+                    module.OnAwake();
+                    module.OnStart(PartModule.StartState.PreLaunch);
+                }
+                catch (Exception e)
+                {
+                    Log.UserWarning("Module " + module.moduleName + " on " + protoPart.partName + " threw in OnStart: " + e.Message);
                 }
             }
 
-            vessel.parts.Add(newPart);
+            // Pass 2: strip the modules (delayed ones after a few frames), so the part's own
+            // Start() and later updates don't run them again.
+            foreach (var module in partModules)
+            {
+                if (module == null)
+                {
+                    continue;
+                }
+                try
+                {
+                    if (delayList.Contains(module.moduleName))
+                    {
+                        StartCoroutine(CallbackUtil.DelayedCallback(10, DestroyDelayed, module));
+                    }
+                    else
+                    {
+                        newPart.Modules.Remove(module);
+                        GameObject.DestroyImmediate(module);
+                    }
+                }
+                catch (Exception e)
+                {
+                    Log.UserWarning("Could not remove module " + module.moduleName + " on " + protoPart.partName + ": " + e.Message);
+                }
+            }
 
-            allObjects.Add(newPart);
             return newPart;
         }
 
@@ -151,7 +204,10 @@ namespace KSCVessels
         {
             foreach (Part obj in allObjects)
             {
-                obj.gameObject.DestroyGameObject();
+                if (obj != null)
+                {
+                    obj.gameObject.DestroyGameObject();
+                }
             }
         }
 
