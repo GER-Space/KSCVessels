@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -21,6 +22,12 @@ namespace KSCVessels
         static SpaceCenterCamera2 spaceCenterCam;
 
         List<Part> allObjects = new List<Part>();
+        private bool partsLoaded = false;
+
+        // load when the camera comes closer than loadRange, unload beyond unloadRange (hysteresis)
+        private const float loadRange = 8000f;
+        private const float unloadRange = 9000f;
+        private const float checkInterval = 1f;
 
         new public void Start()
         {
@@ -45,40 +52,106 @@ namespace KSCVessels
                 Initialize();
             }
 
-            // fetch the SpaceCenterCam only once
-            if (spaceCenterCam == null)
+            StartCoroutine(WatchCameraDistance());
+        }
+
+
+        /// <summary>
+        /// Loads the vessel's parts when the Space Center camera is near it, and removes them again
+        /// when the camera moves away. The check runs repeatedly instead of once in Start(), because
+        /// other mods (e.g. Kerbal Konstructs) move the camera to the active launch site after the
+        /// VesselModules have started, and can move it again while the scene is open.
+        /// </summary>
+        private IEnumerator WatchCameraDistance()
+        {
+            // give the scene (and other mods) time to place the camera
+            yield return null;
+            yield return new WaitForSecondsRealtime(0.5f);
+
+            WaitForSecondsRealtime wait = new WaitForSecondsRealtime(checkInterval);
+
+            while (HighLogic.LoadedScene == GameScenes.SPACECENTER && vessel != null)
             {
-                spaceCenterCam = Resources.FindObjectsOfTypeAll<SpaceCenterCamera2>().FirstOrDefault();
-            }
-
-
-            if (spaceCenterCam == null)
-            {
-                return;
-            }
-
-            // only load vessels that are near
-            if (Vector3.Distance(vessel.transform.position, spaceCenterCam.transform.position) < 8000)
-            {
-                allObjects.Clear();
-                rootPart = LoadPart(protoVessel.protoPartSnapshots[rootIdx]);
-
-                for (int i = 0; i < protoVessel.protoPartSnapshots.Count; i++)
+                SpaceCenterCamera2 cam = GetSpaceCenterCam();
+                if (cam != null)
                 {
-                    if (i == rootIdx)
+                    float distance = Vector3.Distance(vessel.transform.position, cam.transform.position);
+
+                    if (!partsLoaded && distance < loadRange)
                     {
-                        continue;
+                        LoadVessel();
                     }
-                    try
+                    else if (partsLoaded && distance > unloadRange)
                     {
-                        LoadPart(protoVessel.protoPartSnapshots[i]);
-                    }
-                    catch (Exception e)
-                    {
-                        Log.UserWarning("Failed to load part " + protoVessel.protoPartSnapshots[i].partName + " on " + vessel.vesselName + ": " + e);
+                        UnloadVessel();
                     }
                 }
+                yield return wait;
             }
+        }
+
+
+        private static SpaceCenterCamera2 GetSpaceCenterCam()
+        {
+            // re-fetch after a scene change (the old camera is destroyed) and prefer the active instance
+            if (spaceCenterCam == null || !spaceCenterCam.gameObject.activeInHierarchy)
+            {
+                SpaceCenterCamera2[] cams = Resources.FindObjectsOfTypeAll<SpaceCenterCamera2>();
+                spaceCenterCam = cams.FirstOrDefault(c => c.gameObject.activeInHierarchy) ?? cams.FirstOrDefault();
+            }
+            return spaceCenterCam;
+        }
+
+
+        private void LoadVessel()
+        {
+            partsLoaded = true;
+            allObjects.Clear();
+            rootPart = null;
+
+            try
+            {
+                rootPart = LoadPart(protoVessel.protoPartSnapshots[rootIdx]);
+            }
+            catch (Exception e)
+            {
+                Log.UserWarning("Failed to load root part on " + vessel.vesselName + ": " + e);
+            }
+
+            for (int i = 0; i < protoVessel.protoPartSnapshots.Count; i++)
+            {
+                if (i == rootIdx)
+                {
+                    continue;
+                }
+                try
+                {
+                    LoadPart(protoVessel.protoPartSnapshots[i]);
+                }
+                catch (Exception e)
+                {
+                    Log.UserWarning("Failed to load part " + protoVessel.protoPartSnapshots[i].partName + " on " + vessel.vesselName + ": " + e);
+                }
+            }
+        }
+
+
+        private void UnloadVessel()
+        {
+            foreach (Part obj in allObjects)
+            {
+                if (obj != null)
+                {
+                    if (vessel != null)
+                    {
+                        vessel.parts.Remove(obj);
+                    }
+                    obj.gameObject.DestroyGameObject();
+                }
+            }
+            allObjects.Clear();
+            rootPart = null;
+            partsLoaded = false;
         }
 
 
@@ -192,6 +265,11 @@ namespace KSCVessels
 
         internal void DestroyDelayed(PartModule module)
         {
+            // the part may already be gone (vessel unloaded or recovered)
+            if (module == null || module.part == null)
+            {
+                return;
+            }
             module.part.Modules.Remove(module);
             GameObject.DestroyImmediate(module);
         }
@@ -202,13 +280,7 @@ namespace KSCVessels
         /// </summary>
         public void OnDestroy()
         {
-            foreach (Part obj in allObjects)
-            {
-                if (obj != null)
-                {
-                    obj.gameObject.DestroyGameObject();
-                }
-            }
+            UnloadVessel();
         }
 
 
