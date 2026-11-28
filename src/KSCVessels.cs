@@ -386,17 +386,14 @@ namespace KSCVessels
         {
             try
             {
-                StringBuilder sb = new StringBuilder();
-                sb.AppendLine("// Written by KSCVessels: modules that failed in the Space Center scene.");
-                sb.AppendLine("// They are added to the blacklist in KSCVessels.cfg. Remove an entry (or this file) to retry a module.");
-                sb.AppendLine(blackListNodeName);
-                sb.AppendLine("{");
+                ConfigNode root = new ConfigNode();
+                ConfigNode node = root.AddNode(blackListNodeName);
                 foreach (string name in autoBlackList)
                 {
-                    sb.AppendLine("\tEntry = " + name);
+                    node.AddValue("Entry", name);
                 }
-                sb.AppendLine("}");
-                File.WriteAllText(AutoBlackListPath, sb.ToString());
+                // Save() overwrites the file and writes the header as a "// " comment line
+                root.Save(AutoBlackListPath, "Written by KSCVessels: modules that failed in the Space Center scene. Remove an entry (or this file) to retry a module.");
             }
             catch (Exception e)
             {
