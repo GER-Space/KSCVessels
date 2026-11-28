@@ -28,9 +28,9 @@ if test -e $FILENAME ; then
 fi
 
 
-sed -i "s/MAJOR\":./MAJOR\":$MAJOR/" GameData/${PROJECTNAME}/${PROJECTNAME}.version
-sed -i "s/MINOR\":./MINOR\":$MINOR/" GameData/${PROJECTNAME}/${PROJECTNAME}.version
-sed -i "s/PATCH\":./PATCH\":$PATCH/" GameData/${PROJECTNAME}/${PROJECTNAME}.version
+sed -i "s/MAJOR\":[0-9]*/MAJOR\":$MAJOR/" GameData/${PROJECTNAME}/${PROJECTNAME}.version
+sed -i "s/MINOR\":[0-9]*/MINOR\":$MINOR/" GameData/${PROJECTNAME}/${PROJECTNAME}.version
+sed -i "s/PATCH\":[0-9]*/PATCH\":$PATCH/" GameData/${PROJECTNAME}/${PROJECTNAME}.version
 sed -i "s/BUILD\":.*/BUILD\":$BUILD/" GameData/${PROJECTNAME}/${PROJECTNAME}.version
 
 
