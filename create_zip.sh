@@ -34,6 +34,6 @@ sed -i "s/PATCH\":./PATCH\":$PATCH/" GameData/${PROJECTNAME}/${PROJECTNAME}.vers
 sed -i "s/BUILD\":.*/BUILD\":$BUILD/" GameData/${PROJECTNAME}/${PROJECTNAME}.version
 
 
-/c/Program\ Files/7-Zip/7z.exe a -r  $FILENAME GameData
+/c/Program\ Files/7-Zip/7z.exe a -r  $FILENAME GameData -xr!KSCVessels_AutoBlackList.cfg
 
 sleep 2

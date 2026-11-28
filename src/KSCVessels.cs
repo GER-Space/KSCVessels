@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -18,6 +19,13 @@ namespace KSCVessels
         private static List<string> blackList = new List<string>();
         private static List<string> delayList = new List<string>();
         private static bool isInitialized = false;
+
+        // Modules that fail at runtime are added to the blacklist and saved next to the shipped KSCVessels.cfg.
+        // The file uses the same KSCVessel_ModuleBlackList node, so the GameDatabase merges it with the shipped
+        // list on the next start. It is not part of the release zip, so updates don't overwrite it.
+        private const string blackListNodeName = "KSCVessel_ModuleBlackList";
+        private static List<string> autoBlackList = new List<string>();
+        private static string AutoBlackListPath => Path.Combine(Path.Combine(Path.Combine(KSPUtil.ApplicationRootPath, "GameData"), "KSCVessels"), "KSCVessels_AutoBlackList.cfg");
 
         static SpaceCenterCamera2 spaceCenterCam;
 
@@ -229,7 +237,7 @@ namespace KSCVessels
                 }
                 catch (Exception e)
                 {
-                    Log.UserWarning("Module " + module.moduleName + " on " + protoPart.partName + " threw in OnStart: " + e.Message);
+                    AddToAutoBlackList(module.moduleName, protoPart.partName, e);
                 }
             }
 
@@ -288,7 +296,7 @@ namespace KSCVessels
         {
             isInitialized = true;
             //Log.Normal("init called");
-            foreach (ConfigNode node in GameDatabase.Instance.GetConfigNodes("KSCVessel_ModuleBlackList"))
+            foreach (ConfigNode node in GameDatabase.Instance.GetConfigNodes(blackListNodeName))
             {
                 //Log.Normal("cfg Node found");
                 foreach (string name in node.GetValues("Entry"))
@@ -306,6 +314,93 @@ namespace KSCVessels
                     //Log.Normal("added to delayList: " + name);
                     delayList.Add(name);
                 }
+            }
+
+            LoadAutoBlackList();
+        }
+
+
+        /// <summary>
+        /// Reads the modules that were blacklisted automatically in earlier sessions, so they are kept when the
+        /// file is rewritten. (The GameDatabase already loaded them into the blacklist.)
+        /// Delete an entry or the file to give a module another try.
+        /// </summary>
+        private static void LoadAutoBlackList()
+        {
+            try
+            {
+                if (!File.Exists(AutoBlackListPath))
+                {
+                    return;
+                }
+                ConfigNode root = ConfigNode.Load(AutoBlackListPath);
+                if (root == null)
+                {
+                    return;
+                }
+                foreach (ConfigNode node in root.GetNodes(blackListNodeName))
+                {
+                    foreach (string name in node.GetValues("Entry"))
+                    {
+                        if (!autoBlackList.Contains(name))
+                        {
+                            autoBlackList.Add(name);
+                        }
+                        if (!blackList.Contains(name))
+                        {
+                            blackList.Add(name);
+                        }
+                    }
+                }
+                if (autoBlackList.Count > 0)
+                {
+                    Log.UserInfo("Loaded " + autoBlackList.Count + " automatically blacklisted module(s) from " + AutoBlackListPath + ": " + string.Join(", ", autoBlackList.ToArray()));
+                }
+            }
+            catch (Exception e)
+            {
+                Log.UserWarning("Could not read " + AutoBlackListPath + ": " + e.Message);
+            }
+        }
+
+
+        /// <summary>
+        /// Blacklists a module that threw, so later parts and vessels (and later sessions) skip it.
+        /// </summary>
+        private static void AddToAutoBlackList(string moduleName, string partName, Exception e)
+        {
+            if (string.IsNullOrEmpty(moduleName) || blackList.Contains(moduleName))
+            {
+                Log.UserWarning("Module " + moduleName + " on " + partName + " threw in OnStart: " + e.Message);
+                return;
+            }
+
+            blackList.Add(moduleName);
+            autoBlackList.Add(moduleName);
+            Log.UserWarning("Module " + moduleName + " on " + partName + " threw in OnStart and was added to the blacklist: " + e.Message);
+            SaveAutoBlackList();
+        }
+
+
+        private static void SaveAutoBlackList()
+        {
+            try
+            {
+                StringBuilder sb = new StringBuilder();
+                sb.AppendLine("// Written by KSCVessels: modules that failed in the Space Center scene.");
+                sb.AppendLine("// They are added to the blacklist in KSCVessels.cfg. Remove an entry (or this file) to retry a module.");
+                sb.AppendLine(blackListNodeName);
+                sb.AppendLine("{");
+                foreach (string name in autoBlackList)
+                {
+                    sb.AppendLine("\tEntry = " + name);
+                }
+                sb.AppendLine("}");
+                File.WriteAllText(AutoBlackListPath, sb.ToString());
+            }
+            catch (Exception e)
+            {
+                Log.UserWarning("Could not write " + AutoBlackListPath + ": " + e.Message);
             }
         }
 
