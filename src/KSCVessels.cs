@@ -196,6 +196,7 @@ namespace KSCVessels
 
             newPart.transform.localPosition = protoPart.position;
             newPart.transform.localRotation = protoPart.rotation;
+            SetupCrew(newPart, protoPart);
             newPart.gameObject.SetActive(true);
 
             newPart.vessel = vessel;
@@ -268,6 +269,47 @@ namespace KSCVessels
             }
 
             return newPart;
+        }
+
+
+        /// <summary>
+        /// Gives an EVA kerbal's part its saved crew before it becomes active. An EVA kerbal's expression system (a component on
+        /// the kerbal model, not a part module, so it isn't stripped) takes its kerbal from the part's crew in Start;
+        /// without it, it uses the prefab's kerbal, which has no experience trait, and throws every frame
+        /// (ProtoCrewMember.GetEffect in kerbalExpressionSystem.EVAUpdate). Kerbals whose trait isn't set up get it
+        /// set up; an expression system without a kerbal is switched off.
+        /// </summary>
+        private static void SetupCrew(Part newPart, ProtoPartSnapshot protoPart)
+        {
+            // only EVA kerbals: crewed pods and cabins keep their empty crew in the Space Center
+            kerbalExpressionSystem[] expressionSystems = newPart.GetComponentsInChildren<kerbalExpressionSystem>(true);
+            if (expressionSystems.Length == 0)
+            {
+                return;
+            }
+            newPart.protoModuleCrew.Clear();
+            foreach (ProtoCrewMember kerbal in protoPart.protoModuleCrew)
+            {
+                if (kerbal == null)
+                {
+                    continue;
+                }
+                if (kerbal.experienceTrait == null)
+                {
+                    KerbalRoster.SetExperienceTrait(kerbal);
+                }
+                newPart.protoModuleCrew.Add(kerbal);
+            }
+            ProtoCrewMember first = newPart.protoModuleCrew.FirstOrDefault(k => k.experienceTrait != null);
+            foreach (kerbalExpressionSystem expressions in expressionSystems)
+            {
+                if (first == null)
+                {
+                    expressions.enabled = false;
+                    continue;
+                }
+                expressions.protoCrewMember = first;
+            }
         }
 
 
